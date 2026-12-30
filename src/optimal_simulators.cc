@@ -187,6 +187,7 @@ SimulationResult simulate_optimal_modular(const char* trace_file_name, const Sim
 
     std::vector<std::pair<uint64_t, uint64_t>> total_access_list;    // list of <file_id, probe_count> in the current window, sorted on probe_count
     std::unordered_map<uint64_t, uint64_t> total_access_index;       // file_id to index map for total_access_list
+    uint64_t total_nonzero_count = 0;                                // non-zero entries form a prefix of total_access_list
 
     RatioTree ratio_tree;
     // only valid for files with a non-zero total count
@@ -195,17 +196,22 @@ SimulationResult simulate_optimal_modular(const char* trace_file_name, const Sim
     };
 
     // both return the updated count; lists are sorted in descending order of count
-    auto increment_count = [](auto& access_list, auto& access_index, uint64_t file_id) {
+    // the zero group starts at nonzero_count, so 0->1 and 1->0 moves need no scan
+    auto increment_count = [](auto& access_list, auto& access_index, uint64_t& nonzero_count, uint64_t file_id) {
         uint64_t index = access_index[file_id];
         access_list[index].second += 1;
 
         int64_t next_index;
         uint64_t access_count = access_list[index].second;
-        for (next_index=index-1; next_index >= 0; next_index--)
-            if (access_list[next_index].second >= access_count)
-                break;
+        if (access_count == 1)
+            next_index = nonzero_count++;
+        else {
+            for (next_index=index-1; next_index >= 0; next_index--)
+                if (access_list[next_index].second >= access_count)
+                    break;
+            next_index++;
+        }
 
-        next_index++;
         if (next_index != (int64_t)index) {
             std::swap(access_list[index], access_list[next_index]);
             access_index[access_list[index].first] = index;
@@ -213,17 +219,21 @@ SimulationResult simulate_optimal_modular(const char* trace_file_name, const Sim
         }
         return access_count;
     };
-    auto decrement_count = [](auto& access_list, auto& access_index, uint64_t file_id) {
+    auto decrement_count = [](auto& access_list, auto& access_index, uint64_t& nonzero_count, uint64_t file_id) {
         uint64_t index = access_index[file_id];
         access_list[index].second -= 1;
 
         uint64_t next_index;
         uint64_t access_count = access_list[index].second;
-        for (next_index=index+1; next_index < access_list.size(); next_index++)
-            if (access_list[next_index].second <= access_count)
-                break;
+        if (access_count == 0)
+            next_index = --nonzero_count;
+        else {
+            for (next_index=index+1; next_index < access_list.size(); next_index++)
+                if (access_list[next_index].second <= access_count)
+                    break;
+            next_index--;
+        }
 
-        next_index--;
         if (next_index != index) {
             std::swap(access_list[index], access_list[next_index]);
             access_index[access_list[index].first] = index;
@@ -349,9 +359,14 @@ SimulationResult simulate_optimal_modular(const char* trace_file_name, const Sim
                     module_limit = get_module_count_file_ratio(empty_fraction, total_modules, ratio_tree, total_access_list[total_access_index[curr_probe.file_id]].second, empty_access_list[empty_access_index[curr_probe.file_id]].second);
                     break;
                 }
-                case kWorkInfo:
-                    module_limit = get_module_count_workload_ratio(config.workload_empty_fraction, total_modules);
+                case kWorkInfo: {
+                    double empty_fraction = 0.0;
+                    (levelwise_total_count.size() > curr_probe.level && levelwise_total_count[curr_probe.level])?
+                        empty_fraction = 1.00 * levelwise_empty_count[curr_probe.level] / levelwise_total_count[curr_probe.level]
+                    :empty_fraction = 0.0;
+                    module_limit = get_module_count_workload_ratio(empty_fraction, total_modules);
                     break;
+                }
                 case kVanilla:
                 default:
                     break;
@@ -394,10 +409,10 @@ SimulationResult simulate_optimal_modular(const char* trace_file_name, const Sim
 
         for (const Probe& curr_probe: get_record.probes) {
             if (config.module_limit_optimized == kFileInfoRatio) ratio_tree.erase(ratio_key(curr_probe.file_id));
-            uint64_t total_count = decrement_count(total_access_list, total_access_index, curr_probe.file_id);
+            uint64_t total_count = decrement_count(total_access_list, total_access_index, total_nonzero_count, curr_probe.file_id);
             levelwise_total_count[curr_probe.level]--;
             if (curr_probe.file_outcome == FileOutcome::kNotFound) {
-                if (!decrement_count(empty_access_list, empty_access_index, curr_probe.file_id)) empty_nonzero_count--;
+                decrement_count(empty_access_list, empty_access_index, empty_nonzero_count, curr_probe.file_id);
                 levelwise_empty_count[curr_probe.level]--;
             }
             if (config.module_limit_optimized == kFileInfoRatio && total_count) ratio_tree.insert(ratio_key(curr_probe.file_id));
@@ -432,10 +447,10 @@ SimulationResult simulate_optimal_modular(const char* trace_file_name, const Sim
                     levelwise_empty_count.resize(probe.level+1);
                 }
                 if (config.module_limit_optimized == kFileInfoRatio && total_access_list[total_access_index[probe.file_id]].second) ratio_tree.erase(ratio_key(probe.file_id));
-                increment_count(total_access_list, total_access_index, probe.file_id);
+                increment_count(total_access_list, total_access_index, total_nonzero_count, probe.file_id);
                 levelwise_total_count[probe.level]++;
                 if (probe.file_outcome == FileOutcome::kNotFound) {
-                    if (increment_count(empty_access_list, empty_access_index, probe.file_id) == 1) empty_nonzero_count++;
+                    increment_count(empty_access_list, empty_access_index, empty_nonzero_count, probe.file_id);
                     levelwise_empty_count[probe.level]++;
                 }
                 if (config.module_limit_optimized == kFileInfoRatio) ratio_tree.insert(ratio_key(probe.file_id));

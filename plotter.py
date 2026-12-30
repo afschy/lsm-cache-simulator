@@ -19,7 +19,8 @@ into a base and a variant prefix (FILEINFO_RATIO_MODULAR_LRU -> LRU, FILEINFO_RA
 the base picks the color and marker, and the drawn variants get line styles in
 the order they are named, most distinct first.  With no policy names on the
 command line every policy in the file is drawn, in file order; naming policies
-(or prefixes such as VANILLA_MODULAR_) restricts the charts to those.
+(or prefixes such as VANILLA_MODULAR_) restricts the charts to those; "normal"
+names the unprefixed policies (LRU, LFU, LFUABS, OPTIMAL).
 Workloads are grouped by trace name, the word before the first
 underscore once the runner's mode prefix is dropped (filter_data_uniform_ep0 ->
 uniform), and each group is written to plots/<csv stem>/<trace name>/<metric>.pdf;
@@ -237,15 +238,20 @@ def style_map(blocks, drawn):
 def select(series, names):
     """The requested policies in the order named, matched case-insensitively.
 
-    A name matching no policy exactly selects every policy it prefixes."""
+    A name matching no policy exactly selects every policy it prefixes; "normal"
+    selects every policy without a MODULAR_ prefix (LRU, LFU, ...)."""
     if not names:
         return list(series)
     lookup = {policy.lower(): policy for policy in series}
     chosen, unknown = {}, []
     for name in names:
         key = name.lower()
-        matches = ([lookup[key]] if key in lookup else
-                   [policy for low, policy in lookup.items() if low.startswith(key)])
+        if key in lookup:
+            matches = [lookup[key]]
+        elif key == "normal":
+            matches = [policy for policy in series if "MODULAR_" not in policy]
+        else:
+            matches = [policy for low, policy in lookup.items() if low.startswith(key)]
         if not matches:
             unknown.append(name)
         chosen.update(dict.fromkeys(matches))

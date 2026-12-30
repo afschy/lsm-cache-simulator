@@ -31,7 +31,7 @@ struct SimulationConfig {
     uint64_t default_block_size = 4096;
     uint8_t shard_count = 1;
     uint8_t bits_per_key = 16;
-    uint16_t optimal_lookahead = 1000;
+    uint64_t optimal_lookahead = 1000000;
     uint16_t modular_lookahead = 100;
     uint32_t series_per_record = 10000;
     uint32_t filter_keys_per_block = default_block_size * 8 / bits_per_key;
@@ -82,7 +82,7 @@ struct SimulationConfig {
                 if (number <= UINT8_MAX) shard_count = number;
             }
             else if (key == "optimal_lookahead") {
-                if (number <= UINT16_MAX) optimal_lookahead = number;
+                optimal_lookahead = number;
             }
             else if (key == "modular_lookahead") {
                 if (number <= UINT16_MAX) modular_lookahead = number;
